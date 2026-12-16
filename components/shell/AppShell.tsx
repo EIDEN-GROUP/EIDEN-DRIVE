@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ChevronDown, Menu as MenuIcon, FolderClosed, Activity, ShieldCheck, KeyRound, Users, HardDrive,
-  Moon, Sun, ChevronsRight, ChevronsLeft, Bell, CircleCheck, LogOut, X
+  Moon, Sun, ChevronsRight, ChevronsLeft, Bell, CircleCheck, LogOut, X, Globe
 } from "lucide-react";
 import Logo from "../ui/Logo";
 import NotificationsPanel from "../notifications/NotificationsPanel";
@@ -18,6 +18,7 @@ const NAV = [
   { href: "/drive", label: "File Management", short: "Drive", icon: FolderClosed },
   { href: "/activity", label: "Activity", short: "Activity", icon: Activity, adminOnly: true },
   { href: "/security", label: "Security Center", short: "Security", icon: ShieldCheck, adminOnly: true },
+  { href: "/website", label: "Website", short: "Website", icon: Globe },
   { href: "/vault", label: "Vault", short: "Vault", icon: KeyRound },
   { href: "/users", label: "Users & Departments", short: "Users", icon: Users },
   { href: "/storage", label: "Storage & Backups", short: "Storage", icon: HardDrive, adminOnly: true }

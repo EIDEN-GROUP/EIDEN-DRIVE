@@ -27,6 +27,10 @@ const PUBLIC = [
   "/api/slack/interactions",
   "/s",                        // public share pages — the unguessable token IS the auth
   "/api/share",                // manage API self-gates with session; /api/share/<token>/* is token-authed + throttled
+  // Website feed for eiden-group.com: approved publications only, read-only,
+  // throttled. /api/site/publications (requests + approvals) stays session-protected.
+  "/api/site/feed",
+  "/api/site/media",
   "/manifest.json",
   "/sw.js",
   "/logo.svg",

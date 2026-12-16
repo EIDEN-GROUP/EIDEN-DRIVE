@@ -5,7 +5,7 @@ import {
   Menu as MenuIcon, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, LayoutList, LayoutGrid, Rows3, CircleEllipsis,
   Clock, FileText, Trash2, House, Info, Download, Link2, Search, Upload, FolderPlus, RefreshCw, X, Undo2, ExternalLink, Pencil, CloudDownload,
   Eye, Copy, Scissors, ClipboardPaste, HardDrive, Plus, Check, MoreHorizontal, Tag as TagIcon,
-  BellOff, FolderUp
+  BellOff, FolderUp, Globe
 } from "lucide-react";
 import { toast } from "../ui/Toast";
 import ConfirmDialog from "../ui/ConfirmDialog";
@@ -27,6 +27,9 @@ import Pagination, { usePagination } from "../ui/Pagination";
 import { useTags } from "../tags/useTags";
 import { TagChip, TagDot, TagDots, TagEditor, TagPicker } from "../tags/TagUI";
 import SlackMuteDialog, { type MuteTarget } from "../folders/SlackMuteDialog";
+import PublishDialog, { type PublishTarget } from "../site/PublishDialog";
+import LinkFolderDialog, { type LinkFolderTarget } from "../site/LinkFolderDialog";
+import { siteKind } from "@/lib/site-publish";
 import type { Tag, TagKind } from "../tags/useTags";
 import { badge, classify, displayKind, fmtDateTime, formatBytes, isGoogleForestRoot } from "@/lib/files";
 import { computeEffectiveTags, inheritedFrom } from "@/lib/tag-inheritance";
@@ -99,6 +102,8 @@ export default function Explorer() {
   const [tagSel, setTagSel] = useState<string[]>([]);              // active tag filters (AND)
   const [tagEditor, setTagEditor] = useState<{ tag?: Tag } | null>(null);
   const [tagPicker, setTagPicker] = useState<{ kind: TagKind; id: string; name: string } | null>(null);
+  const [publishTarget, setPublishTarget] = useState<PublishTarget | null>(null);
+  const [linkTarget, setLinkTarget] = useState<LinkFolderTarget | null>(null);
   const [confirmTagDel, setConfirmTagDel] = useState<Tag | null>(null);
   // Ephemeral public links, surfaced one at a time from the folder context menu.
   const [freshShareUrl, setFreshShareUrl] = useState<string | null>(null);
@@ -2590,6 +2595,24 @@ export default function Explorer() {
               { label: "Copy link", icon: <Link2 size={14} />, on: () => shareFolder(r),
                 show: r.kind === "folder" || (!isLive && !isGFolder && r.kind === "file"),
                 disabled: !r.folder && !r.file && !r.indexId, why: !r.folder && !r.file && !r.indexId ? needSync : undefined },
+              // Website: photos and videos only, indexed rows only (the public
+              // feed serves by file row). A manager approves before it shows.
+              { label: "Publish on website…", icon: <Globe size={14} />,
+                on: r.file && indexed && siteKind(r.file.mime, r.file.name)
+                  ? () => setPublishTarget({ id: r.file!.id, name: r.file!.name, isVideo: siteKind(r.file!.mime, r.file!.name) === "video" })
+                  : undefined,
+                disabled: !(r.file && indexed && siteKind(r.file.mime, r.file.name)),
+                why: !indexed ? needSync : "Only photos and videos can go on the website",
+                show: r.kind === "file" && nav.kind !== "bin" },
+              // A client's folder feeds one box of its website page; each file
+              // still waits for a manager's approval (server: managers only).
+              { label: "Link to website…", icon: <Globe size={14} />,
+                on: r.folder ? () => setLinkTarget({ name: r.name, folder_id: r.folder!.id, parentName: title })
+                  : (r.googleFolder && (r.indexId || r.file)) ? () => setLinkTarget({ name: r.name, google_row_id: (r.indexId ?? r.file!.id), parentName: title })
+                  : undefined,
+                disabled: !r.folder && !(r.googleFolder && (r.indexId || r.file)),
+                why: "Sync the drive first — this folder isn't indexed yet",
+                show: r.kind === "folder" && nav.kind !== "bin" },
               { label: "Delete", icon: <Trash2 size={14} />, danger: true,
                 on: r.file && indexed ? () => setConfirmTrash(r.file!) : undefined,
                 disabled: !(r.file && indexed), why: needSync,
@@ -2646,6 +2669,8 @@ export default function Explorer() {
 
       {tagEditor && <TagEditor tag={tagEditor.tag} api={tg} onClose={() => setTagEditor(null)} />}
       {tagPicker && <TagPicker target={tagPicker} api={tg} onClose={() => setTagPicker(null)} />}
+      {linkTarget && <LinkFolderDialog target={linkTarget} onClose={() => setLinkTarget(null)} />}
+      {publishTarget && <PublishDialog target={publishTarget} onClose={() => setPublishTarget(null)} />}
       {muteTarget && <SlackMuteDialog target={muteTarget} onClose={() => setMuteTarget(null)} onSaved={() => setMuteMeta({})} />}
       <ConfirmDialog open={!!confirmTagDel} title={`Delete tag “${confirmTagDel?.name}”?`}
         body="It is removed from every file and folder. The files themselves are not touched."
