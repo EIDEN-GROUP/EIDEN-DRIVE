@@ -1,306 +1,133 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, Check, Film, FolderClosed, ImageIcon, Undo2, X } from "lucide-react";
-import { PageHead, relTime } from "../dash/Dash";
+import Link from "next/link";
+import { ArrowUpRight, FolderClosed } from "lucide-react";
+import { PageHead } from "../dash/Dash";
 import { Ring } from "../ui/Loaders";
-import { toast } from "../ui/Toast";
-import { SITE_CLIENTS, SITE_PARTS } from "@/lib/site-publish";
+import { SITE_CLIENTS } from "@/lib/site-publish";
+import { SECTIONS, SITE, SiteTabs, ghost, useSiteData } from "./site-data";
 
-// The Website desk. Left: everything waiting for a decision (new files in
-// linked folders + requests from the team). Right: the folders feeding the
-// site. Below: each project page drawn as the same 2×2 it has on
-// eiden-group.com, so a manager sees exactly which box a file lands in.
+// Website overview: the numbers, then every client page with its folders and
+// what's live in each box. The review work happens on the Photos / Videos /
+// Design pages.
 
-interface Pub {
-  id: string; file_id: string; client: string; client_name: string; part: string; part_label: string;
-  caption: string | null; status: "pending" | "approved" | "rejected"; created_at: string; decided_at: string | null;
-  file_name: string; kind: "image" | "video" | null; requester: string; decider: string | null; mine: boolean;
-}
-interface Candidate {
-  file_id: string; name: string; kind: "image" | "video"; client: string; client_name: string;
-  part: string; part_label: string; folder_name: string; link_id: string;
-}
-interface LinkRow { id: string; name: string | null; client_slug: string; part: string; client_name: string; part_label: string }
-
-/** One queue entry, whichever way it arrived. */
-interface Review {
-  key: string; name: string; kind: "image" | "video" | null; client: string; client_name: string;
-  part: string; part_label: string; thumb: string | null; source: string; when: string | null;
-  candidate?: Candidate; pub?: Pub;
-}
-
-const SITE = "https://www.eiden-group.com";
-const PAGE = 9; // cards shown before "Show the other …"
-const btn = "inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-lg text-[13.5px] font-medium transition-colors disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand";
-const ghost = `${btn} border border-line bg-surface hover:bg-tint`;
-
-function indexThumb(fileId: string): string | null {
-  // Files dropped in Drive but not synced yet carry a "g:" id: no stored thumbnail.
-  return fileId.startsWith("g:") ? null : `/api/drive/download?file_id=${fileId}&thumb=1`;
-}
-
-function Thumb({ src, kind, className = "" }: { src: string | null; kind: "image" | "video" | null; className?: string }) {
-  const [broken, setBroken] = useState(false);
-  const Icon = kind === "video" ? Film : ImageIcon;
-  return (
-    <span className={`relative overflow-hidden bg-soft grid place-items-center ${className}`}>
-      {src && !broken ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" loading="lazy" onError={() => setBroken(true)} className="absolute inset-0 size-full object-cover" />
-      ) : (
-        <Icon size={22} strokeWidth={1.6} className="text-muted" aria-hidden="true" />
-      )}
-      {kind === "video" && src && !broken && (
-        <span className="absolute left-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] text-white">
-          <Film size={11} aria-hidden="true" /> Video
-        </span>
-      )}
-    </span>
-  );
-}
-
-function Count({ n, label }: { n: number | null; label: string }) {
-  return (
-    <div className="min-w-0 px-4 py-3 sm:px-5 sm:py-4">
+function Count({ n, label, href }: { n: number | null; label: string; href?: string }) {
+  const body = (
+    <>
       <p className="text-[24px] sm:text-[28px] leading-none font-medium tabular-nums tracking-tight">{n ?? "–"}</p>
       <p className="mt-1.5 text-[12.5px] text-muted">{label}</p>
-    </div>
+    </>
   );
+  return href
+    ? <Link href={href} className="block min-w-0 px-4 py-3 sm:px-5 sm:py-4 hover:bg-soft transition-colors">{body}</Link>
+    : <div className="min-w-0 px-4 py-3 sm:px-5 sm:py-4">{body}</div>;
 }
 
 export default function WebsiteView() {
-  const [rows, setRows] = useState<Pub[] | null>(null);
-  const [manager, setManager] = useState(false);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [candidates, setCandidates] = useState<Candidate[] | null>(null);
-  const [links, setLinks] = useState<LinkRow[]>([]);
-  const [filter, setFilter] = useState<string>("all");
-  const [more, setMore] = useState(false);
-
-  const load = useCallback(async () => {
-    // Both at once: the folder list reads Google live and can take a few seconds.
-    const pubs = fetch("/api/site/publications").then(async (r) => ({ ok: r.ok, d: await r.json().catch(() => ({})) }));
-    const folders = fetch("/api/site/folders").then(async (r) => (r.ok ? r.json() : null)).catch(() => null);
-    const { ok, d } = await pubs;
-    if (!ok) { setError(d.error ?? "Couldn't load the website requests."); setRows([]); setCandidates([]); return; }
-    setManager(!!d.manager);
-    setRows(d.results as Pub[]);
-    if (!d.manager) { setCandidates([]); return; }
-    const f = await folders;
-    if (!f) { setCandidates([]); setError("Couldn't read the linked folders. Try again in a moment."); return; }
-    setCandidates((f.candidates ?? []) as Candidate[]);
-    setLinks((f.links ?? []) as LinkRow[]);
-  }, []);
-  useEffect(() => { void load(); }, [load]);
-
-  async function decide(r: Review, approve: boolean): Promise<boolean> {
-    let res: Response;
-    if (r.candidate) {
-      const c = r.candidate;
-      res = await fetch("/api/site/publications", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ file_id: c.file_id, client: c.client, part: c.part, ...(approve ? {} : { decline: true }) }),
-      });
-    } else {
-      res = await fetch("/api/site/publications", {
-        method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: r.pub!.id, decision: approve ? "approved" : "rejected" }),
-      });
-    }
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}));
-      toast({ text: d.error ?? `Couldn't save “${r.name}”.`, tone: "err" });
-      return false;
-    }
-    return true;
-  }
-
-  async function one(r: Review, approve: boolean) {
-    setBusy(r.key);
-    const ok = await decide(r, approve);
-    setBusy(null);
-    if (ok) toast({ text: approve ? `Live on ${r.client_name} · ${r.part_label}.` : "Declined. It won't be offered again.", tone: "ok" });
-    void load();
-  }
-
-  async function all(list: Review[]) {
-    setBusy("all");
-    let done = 0;
-    for (const r of list) if (await decide(r, true)) done++;
-    setBusy(null);
-    toast({ text: `${done} of ${list.length} file${list.length > 1 ? "s" : ""} now live.`, tone: done === list.length ? "ok" : "err" });
-    void load();
-  }
-
-  async function takeDown(p: Pub) {
-    setBusy(p.id);
-    const r = await fetch("/api/site/publications", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: p.id }) });
-    setBusy(null);
-    if (!r.ok) { toast({ text: "Couldn't take it down.", tone: "err" }); return; }
-    toast({ text: p.status === "approved" ? `Taken off ${p.client_name}.` : "Request withdrawn.", tone: "ok" });
-    void load();
-  }
-
-  async function unlink(l: LinkRow) {
-    setBusy(l.id);
-    const r = await fetch("/api/site/folders", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: l.id }) });
-    setBusy(null);
-    if (!r.ok) { toast({ text: "Couldn't unlink.", tone: "err" }); return; }
-    toast({ text: "Folder unlinked. Files already live stay live.", tone: "ok" });
-    void load();
-  }
-
-  const queue = useMemo<Review[]>(() => {
-    const fromFolders: Review[] = (candidates ?? []).map((c) => ({
-      key: `c|${c.file_id}|${c.client}|${c.part}`, name: c.name, kind: c.kind, client: c.client, client_name: c.client_name,
-      part: c.part, part_label: c.part_label, thumb: indexThumb(c.file_id), source: `In “${c.folder_name}”`, when: null, candidate: c,
-    }));
-    const fromTeam: Review[] = (rows ?? []).filter((p) => p.status === "pending").map((p) => ({
-      key: `p|${p.id}`, name: p.file_name, kind: p.kind, client: p.client, client_name: p.client_name,
-      part: p.part, part_label: p.part_label, thumb: indexThumb(p.file_id),
-      source: `Asked by ${p.mine ? "you" : p.requester}`, when: p.created_at, pub: p,
-    }));
-    return [...fromTeam, ...fromFolders];
-  }, [candidates, rows]);
-
+  const { rows, manager, error, links, busy, queue, loadingFolders, unlink } = useSiteData();
   if (!rows) return <div className="py-16 grid place-items-center" role="status" aria-label="Loading"><Ring className="size-6" /></div>;
 
   const live = rows.filter((r) => r.status === "approved");
-  const declined = rows.filter((r) => r.status === "rejected").slice(0, 20);
-  const mineWaiting = rows.filter((r) => r.status === "pending" && r.mine);
-  const queueClients = SITE_CLIENTS.filter((c) => queue.some((q) => q.client === c.slug));
-  const shown = filter === "all" ? queue : queue.filter((q) => q.client === filter);
-  const pages = SITE_CLIENTS.map((c) => ({
+  const firstWaiting = SECTIONS.find((s) => queue.some((q) => q.part === s.part));
+  const clients = SITE_CLIENTS.map((c) => ({
     ...c,
-    live: live.filter((p) => p.client === c.slug),
     links: links.filter((l) => l.client_slug === c.slug),
-  })).filter((c) => c.live.length || c.links.length);
-  const loadingFolders = manager && candidates === null;
+    waiting: queue.filter((q) => q.client === c.slug).length,
+    live: Object.fromEntries(SECTIONS.map((s) => [s.part, live.filter((p) => p.client === c.slug && p.part === s.part).length])) as Record<string, number>,
+  }));
+  const active = clients.filter((c) => c.links.length || c.waiting || Object.values(c.live).some(Boolean));
+  const idle = clients.filter((c) => !active.includes(c));
 
   return (
     <>
       <PageHead title="Website"
-        subtitle={manager
-          ? "What goes on the project pages of eiden-group.com. Approve a file and it is on the page within seconds."
-          : "Your requests to show photos and videos on eiden-group.com. A manager approves each one."}
+        subtitle="What goes on the project pages of eiden-group.com."
         actions={
           <a href={SITE + "/portfolio"} target="_blank" rel="noreferrer" className={ghost}>
             Open the website <ArrowUpRight size={15} aria-hidden="true" />
           </a>
         } />
+      <SiteTabs active="" queue={loadingFolders ? null : queue} />
       {error && <p className="text-[13.5px] text-danger mb-4" role="alert">{error}</p>}
 
-      {/* The day in four numbers. */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 rounded-2xl border border-line bg-surface divide-line [&>*]:border-line [&>*:nth-child(2n)]:border-l lg:[&>*:not(:first-child)]:border-l [&>*:nth-child(n+3)]:border-t lg:[&>*:nth-child(n+3)]:border-t-0 mb-4 sm:mb-5">
-        <Count n={manager ? (loadingFolders ? null : queue.length) : mineWaiting.length} label={manager ? "to review" : "waiting for a manager"} />
+      <div className="grid grid-cols-2 lg:grid-cols-4 rounded-2xl border border-line bg-surface overflow-hidden [&>*]:border-line [&>*:nth-child(2n)]:border-l lg:[&>*:not(:first-child)]:border-l [&>*:nth-child(n+3)]:border-t lg:[&>*:nth-child(n+3)]:border-t-0 mb-5 sm:mb-6">
+        <Count n={loadingFolders ? null : queue.length} label={manager ? "to review" : "your requests waiting"}
+          href={firstWaiting ? `/website/${firstWaiting.slug}` : undefined} />
         <Count n={live.length} label="live on the site" />
-        <Count n={new Set(live.map((p) => p.client)).size} label={`of ${SITE_CLIENTS.length} project pages fed`} />
-        <Count n={manager ? links.length : declined.length} label={manager ? "linked folders" : "declined"} />
+        <Count n={active.filter((c) => Object.values(c.live).some(Boolean)).length} label={`of ${SITE_CLIENTS.length} project pages fed`} />
+        <Count n={links.length} label="linked folders" />
       </div>
 
-      <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
-        {/* ── To review ───────────────────────────────────────────── */}
-        <section className="rounded-2xl border border-line bg-surface min-w-0" aria-labelledby="review-h">
-          <header className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 pt-4 sm:pt-5">
-            <div className="min-w-0">
-              <h2 id="review-h" className="text-[18px] sm:text-[20px] font-medium leading-tight">
-                {manager ? "To review" : "Your requests"}
-              </h2>
-              <p className="text-[13px] text-muted mt-0.5">
-                {manager ? "New files in linked folders, and files the team asked to publish." : "A manager approves or declines each one."}
-              </p>
-            </div>
-            {manager && shown.length > 1 && (
-              <button disabled={!!busy} onClick={() => { if (window.confirm(`Put ${shown.length} files on the website now?`)) void all(shown); }} className={ghost}>
-                {busy === "all" ? <Ring className="size-4" /> : <Check size={15} aria-hidden="true" />}
-                Approve {filter === "all" ? "all" : "these"} {shown.length}
-              </button>
-            )}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
+        <section className="rounded-2xl border border-line bg-surface min-w-0 overflow-hidden" aria-labelledby="clients-h">
+          <header className="px-4 sm:px-5 pt-4 sm:pt-5 pb-3">
+            <h2 id="clients-h" className="text-[18px] sm:text-[20px] font-medium leading-tight">Clients</h2>
+            <p className="text-[13px] text-muted mt-0.5">Each client has a page on the site with four boxes. Numbers are files live in each box.</p>
           </header>
 
-          {manager && queueClients.length > 1 && (
-            <div className="flex gap-1.5 overflow-x-auto px-4 sm:px-5 pt-4 -mb-1" role="tablist" aria-label="Filter by project">
-              {[{ slug: "all", name: "All" }, ...queueClients].map((c) => {
-                const n = c.slug === "all" ? queue.length : queue.filter((q) => q.client === c.slug).length;
-                const on = filter === c.slug;
-                return (
-                  <button key={c.slug} role="tab" aria-selected={on} onClick={() => { setFilter(c.slug); setMore(false); }}
-                    className={`shrink-0 min-h-[34px] px-3 rounded-lg text-[13px] border transition-colors ${on ? "border-brand bg-tint text-brand font-medium" : "border-line hover:bg-soft"}`}>
-                    {c.name} <span className="tabular-nums text-muted">{n}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {/* Desktop: a table. Phone: one line per client. */}
+          <table className="hidden md:table w-full text-[13.5px]">
+            <thead>
+              <tr className="text-left text-[12px] text-muted border-y border-line bg-soft/60">
+                <th scope="col" className="font-normal px-5 py-2">Client</th>
+                <th scope="col" className="font-normal px-3 py-2">Folders</th>
+                {SECTIONS.map((s) => <th key={s.slug} scope="col" className="font-normal px-3 py-2 text-right">{s.label}</th>)}
+                <th scope="col" className="font-normal px-3 py-2 text-right">To review</th>
+                <th scope="col" className="px-5 py-2"><span className="sr-only">Page</span></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {active.map((c) => (
+                <tr key={c.slug} className="hover:bg-soft/60">
+                  <th scope="row" className="px-5 py-3 text-left font-medium">{c.name}</th>
+                  <td className="px-3 py-3 text-muted">
+                    {c.links.length ? Array.from(new Set(c.links.map((l) => l.part_label))).map((p) => `${p} (${c.links.filter((l) => l.part_label === p).length})`).join(", ") : "—"}
+                  </td>
+                  {SECTIONS.map((s) => (
+                    <td key={s.slug} className={`px-3 py-3 text-right tabular-nums ${c.live[s.part] ? "" : "text-muted/60"}`}>{c.live[s.part] || "·"}</td>
+                  ))}
+                  <td className="px-3 py-3 text-right tabular-nums">
+                    {c.waiting ? <span className="rounded-md bg-tint text-brand px-1.5 py-0.5 font-medium">{c.waiting}</span> : <span className="text-muted/60">·</span>}
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    <a href={`${SITE}/${c.slug}#le-travail`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand hover:underline">
+                      Page <ArrowUpRight size={13} aria-hidden="true" />
+                    </a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
 
-          <div className="p-4 sm:p-5">
-            {loadingFolders ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3" aria-label="Reading the linked folders" role="status">
-                {[0, 1, 2].map((i) => <div key={i} className="aspect-video rounded-xl bg-soft animate-pulse motion-reduce:animate-none" />)}
-                <p className="col-span-full text-[12.5px] text-muted">Reading the linked folders in Google Drive…</p>
-              </div>
-            ) : (manager ? shown : mineWaiting.map((p) => queue.find((q) => q.pub?.id === p.id)!).filter(Boolean)).length === 0 ? (
-              <div className="rounded-xl border border-dashed border-line px-5 py-8 text-center">
-                <p className="text-[15px] font-medium">{manager ? "All caught up." : "No request waiting."}</p>
-                <p className="mt-1 text-[13px] text-muted max-w-md mx-auto">
-                  {manager
-                    ? links.length
-                      ? "New photos and videos dropped in a linked folder show up here, ready to approve."
-                      : "Link a client's folder first: in Drive, right-click the folder, then Link to website…"
-                    : "In Drive, right-click a photo or video, then Publish on website…"}
+          <ul className="md:hidden divide-y divide-line border-t border-line">
+            {active.map((c) => (
+              <li key={c.slug} className="px-4 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="font-medium text-[14.5px]">{c.name}</p>
+                  <a href={`${SITE}/${c.slug}#le-travail`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 min-h-[36px] text-[13px] text-brand">
+                    Page <ArrowUpRight size={13} aria-hidden="true" />
+                  </a>
+                </div>
+                <p className="text-[12.5px] text-muted tabular-nums">
+                  {SECTIONS.map((s) => `${s.label} ${c.live[s.part]}`).join(" · ")}
+                  {c.waiting ? ` · ${c.waiting} to review` : ""}
                 </p>
-              </div>
-            ) : (
-              <>
-              <ul className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-3" aria-label="Files to review">
-                {(manager ? shown : queue.filter((q) => q.pub?.mine)).slice(0, more ? undefined : PAGE).map((r) => (
-                  <li key={r.key} className="group rounded-xl border border-line bg-surface overflow-hidden flex flex-col">
-                    <Thumb src={r.thumb} kind={r.kind} className="aspect-video border-b border-line" />
-                    <div className="p-2.5 sm:p-3 flex-1 flex flex-col gap-2">
-                      <div className="min-w-0">
-                        <p className="text-[13.5px] font-medium truncate" title={r.name}>{r.name}</p>
-                        <p className="text-[12.5px] text-muted truncate">
-                          <span className="text-ink">{r.client_name}</span> · {r.part_label}
-                        </p>
-                        <p className="text-[12px] text-muted truncate">{r.source}{r.when ? ` · ${relTime(r.when)}` : ""}</p>
-                      </div>
-                      <div className="mt-auto flex gap-2">
-                        {manager ? (
-                          <>
-                            <button disabled={!!busy} onClick={() => one(r, true)} className={`${btn} flex-1 bg-brand text-white hover:bg-brand-deep`}>
-                              {busy === r.key ? <Ring className="size-4" /> : <Check size={15} aria-hidden="true" />} <span className="max-[380px]:sr-only">Approve</span>
-                            </button>
-                            <button disabled={!!busy} onClick={() => one(r, false)} aria-label={`Decline ${r.name}`} title="Decline" className={`${ghost} px-3`}>
-                              <X size={15} aria-hidden="true" />
-                            </button>
-                          </>
-                        ) : r.pub && (
-                          <button disabled={!!busy} onClick={() => takeDown(r.pub!)} className={`${ghost} flex-1`}>
-                            <Undo2 size={15} aria-hidden="true" /> Withdraw
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              {!more && (manager ? shown.length : 0) > PAGE && (
-                <button onClick={() => setMore(true)} className={`${ghost} w-full mt-3`}>
-                  Show the other {shown.length - PAGE}
-                </button>
-              )}
-              </>
-            )}
-          </div>
+              </li>
+            ))}
+          </ul>
+
+          {active.length === 0 && <p className="px-5 py-8 text-center text-[13.5px] text-muted border-t border-line">No client is fed yet. Link a folder to start.</p>}
+          {idle.length > 0 && (
+            <p className="px-4 sm:px-5 py-3 text-[12.5px] text-muted border-t border-line">
+              Nothing yet for {idle.map((c) => c.name).join(", ")}.
+            </p>
+          )}
         </section>
 
-        {/* ── Linked folders + how it works ───────────────────────── */}
-        <aside className="grid gap-4 sm:gap-5 lg:sticky lg:top-4">
+        <aside className="grid gap-5 lg:sticky lg:top-4">
           {manager && (
             <section className="rounded-2xl border border-line bg-surface p-4 sm:p-5" aria-labelledby="links-h">
               <h2 id="links-h" className="text-[16px] font-medium">Linked folders</h2>
-              <p className="text-[12.5px] text-muted mt-0.5">Each folder feeds one box of a project page.</p>
+              <p className="text-[12.5px] text-muted mt-0.5">Each folder feeds one box of a client page.</p>
               {links.length === 0 ? (
                 <p className="mt-4 text-[13px] text-muted">{loadingFolders ? "Reading…" : "None yet."}</p>
               ) : (
@@ -326,92 +153,11 @@ export default function WebsiteView() {
             <ol className="mt-2.5 grid gap-2 text-[13px] text-ink/85">
               <li><span className="tabular-nums text-brand font-medium mr-1.5">1</span>Right-click a client folder in Drive → Link to website…</li>
               <li><span className="tabular-nums text-brand font-medium mr-1.5">2</span>Drop photos or videos in it (JPG, PNG, WebP, MP4, MOV, under 300 MB).</li>
-              <li><span className="tabular-nums text-brand font-medium mr-1.5">3</span>Approve here. The project page updates within seconds.</li>
+              <li><span className="tabular-nums text-brand font-medium mr-1.5">3</span>Approve them under Photos, Videos or Design. The page updates within seconds.</li>
             </ol>
           </section>
         </aside>
       </div>
-
-      {/* ── The project pages, as they look on the site ───────────── */}
-      <section className="mt-6 sm:mt-8" aria-labelledby="pages-h">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-          <h2 id="pages-h" className="text-[18px] sm:text-[20px] font-medium">On the website</h2>
-          <p className="text-[13px] text-muted">Each page shows four boxes. Files you approve are added after the photos already on the page.</p>
-        </div>
-        {pages.length === 0 ? (
-          <p className="rounded-2xl border border-line bg-surface px-5 py-8 text-center text-[13.5px] text-muted">Nothing published yet.</p>
-        ) : (
-          <div className="grid gap-4 sm:gap-5 xl:grid-cols-2">
-            {pages.map((c) => (
-              <article key={c.slug} className="rounded-2xl border border-line bg-surface p-4 sm:p-5 min-w-0">
-                <header className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="text-[16px] font-medium truncate">{c.name}</h3>
-                    <p className="text-[12.5px] text-muted tabular-nums">
-                      {c.live.length} live · {c.links.length} folder{c.links.length === 1 ? "" : "s"}
-                    </p>
-                  </div>
-                  <a href={`${SITE}/${c.slug}#le-travail`} target="_blank" rel="noreferrer"
-                    className="shrink-0 inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg text-[13px] text-brand hover:bg-tint">
-                    View page <ArrowUpRight size={14} aria-hidden="true" />
-                  </a>
-                </header>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  {SITE_PARTS.map((part) => {
-                    const items = c.live.filter((p) => p.part === part.id);
-                    const fed = c.links.filter((l) => l.part === part.id).length;
-                    return (
-                      <div key={part.id} className={`rounded-xl border min-w-0 ${items.length ? "border-line" : "border-dashed border-line bg-soft/60"}`}>
-                        <div className="flex items-baseline justify-between gap-2 px-3 pt-2.5">
-                          <p className="text-[13px] font-medium">{part.label}</p>
-                          <p className="text-[11.5px] text-muted tabular-nums">
-                            {items.length ? `${items.length} live` : fed ? "folder linked" : "empty"}
-                          </p>
-                        </div>
-                        {items.length > 0 ? (
-                          <ul className="p-2 grid gap-1">
-                            {items.map((p) => (
-                              <li key={p.id} className="flex items-center gap-2 rounded-lg p-1 hover:bg-soft">
-                                <Thumb src={p.kind === "video" ? `/api/site/media/${p.id}?poster=1` : indexThumb(p.file_id)} kind={null} className="size-10 rounded-md shrink-0" />
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-[12.5px] truncate" title={p.file_name}>{p.caption || p.file_name}</p>
-                                  <p className="text-[11.5px] text-muted truncate">{relTime(p.decided_at)}</p>
-                                </div>
-                                {manager && (
-                                  <button disabled={!!busy} onClick={() => takeDown(p)} aria-label={`Take ${p.file_name} off the website`} title="Take down"
-                                    className="shrink-0 grid place-items-center size-9 rounded-lg text-muted hover:text-danger hover:bg-surface disabled:opacity-50">
-                                    {busy === p.id ? <Ring className="size-4" /> : <X size={15} aria-hidden="true" />}
-                                  </button>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : <div className="h-12" />}
-                      </div>
-                    );
-                  })}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {declined.length > 0 && (
-        <details className="mt-6 rounded-2xl border border-line bg-surface px-4 sm:px-5 py-3 group">
-          <summary className="cursor-pointer list-none flex items-center justify-between min-h-[36px] text-[14px] font-medium">
-            Declined <span className="text-[12.5px] text-muted font-normal tabular-nums">{declined.length} · won’t be offered again</span>
-          </summary>
-          <ul className="mt-2 divide-y divide-line">
-            {declined.map((p) => (
-              <li key={p.id} className="py-2 flex items-center justify-between gap-3 text-[13px]">
-                <span className="truncate">{p.file_name}</span>
-                <span className="shrink-0 text-muted">{p.client_name} · {p.part_label} · {relTime(p.decided_at)}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
     </>
   );
 }
