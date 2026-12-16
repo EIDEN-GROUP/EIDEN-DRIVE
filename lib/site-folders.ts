@@ -1,5 +1,6 @@
 import { adminClient } from "@/lib/supabase-admin";
 import { listSharedFolderChildren } from "@/lib/shared-folder";
+import { accountAccessToken } from "@/lib/drive-accounts";
 import { clientName, partLabel, siteKind } from "@/lib/site-publish";
 
 // Linked folders → website candidates. A manager links a client's folder to a
@@ -33,6 +34,77 @@ export async function resolveLinkTarget(link: Pick<FolderLink, "folder_id" | "go
   return null;
 }
 
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+
+interface GFile { id: string; name: string; mimeType: string; size?: string; parents?: string[] }
+
+async function listGoogleChildren(token: string, parent: string): Promise<GFile[]> {
+  const out: GFile[] = [];
+  let pageToken: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const q = encodeURIComponent(`'${parent.replace(/'/g, "\\'")}' in parents and trashed=false`);
+    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,mimeType,size,parents),nextPageToken&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
+    const r = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) break;
+    const d = (await r.json()) as { files?: GFile[]; nextPageToken?: string };
+    out.push(...(d.files ?? []));
+    pageToken = d.nextPageToken;
+    if (!pageToken) break;
+  }
+  return out;
+}
+
+/**
+ * Photos/videos under a linked Google folder, read live from Google (no sync
+ * needed), sub-folders included up to 3 levels, capped at 400 files.
+ */
+export async function liveGoogleMedia(account: string | null, folderGoogleId: string): Promise<GFile[]> {
+  let token: string;
+  try { token = await accountAccessToken(account); } catch { return []; }
+  const files: GFile[] = [];
+  let level = [folderGoogleId];
+  for (let depth = 0; depth < 4 && level.length && files.length < 400; depth++) {
+    const next: string[] = [];
+    for (const parent of level.slice(0, 40)) {
+      for (const f of await listGoogleChildren(token, parent)) {
+        if (f.mimeType === FOLDER_MIME) next.push(f.id);
+        else if (siteKind(f.mimeType, f.name)) files.push(f);
+      }
+    }
+    level = next;
+  }
+  return files.slice(0, 400);
+}
+
+/** Is this Google file inside one of the linked folders (any depth up to 4)? Used before indexing it on approval. */
+export async function underLinkedFolder(account: string | null, googleId: string): Promise<{ file: GFile; link: FolderLink } | null> {
+  const db = adminClient();
+  const { data } = await db.from("site_folder_links").select("id,client_slug,part,folder_id,google_row_id,created_at").not("google_row_id", "is", null);
+  const links = (data ?? []) as FolderLink[];
+  if (!links.length) return null;
+  const targets = new Map<string, FolderLink>();
+  for (const l of links) {
+    const t = await resolveLinkTarget(l);
+    if (t?.googleId && t.account === account) targets.set(t.googleId, l);
+  }
+  let token: string;
+  try { token = await accountAccessToken(account); } catch { return null; }
+  const get = async (id: string) => {
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=id,name,mimeType,size,parents&supportsAllDrives=true`, { headers: { authorization: `Bearer ${token}` } });
+    return r.ok ? ((await r.json()) as GFile) : null;
+  };
+  const file = await get(googleId);
+  if (!file) return null;
+  let parents = file.parents ?? [];
+  for (let depth = 0; depth < 5 && parents.length; depth++) {
+    const hit = parents.find((p) => targets.has(p));
+    if (hit) return { file, link: targets.get(hit)! };
+    const up = await get(parents[0]);
+    parents = up?.parents ?? [];
+  }
+  return null;
+}
+
 export interface Candidate {
   file_id: string; name: string; kind: "image" | "video";
   client: string; client_name: string; part: string; part_label: string;
@@ -58,7 +130,19 @@ export async function folderCandidates(): Promise<{ links: (FolderLink & { name:
     const target = await resolveLinkTarget(link);
     named.push({ ...link, name: target?.name ?? null, client_name: clientName(link.client_slug), part_label: partLabel(link.part) });
     if (!target) continue;
-    const kids = await listSharedFolderChildren(target);
+    let kids: { id: string; name: string; mime: string }[];
+    if (target.source === "google" && target.googleId) {
+      // Live from Google: files dropped in Drive show up without a sync.
+      const live = await liveGoogleMedia(target.account, target.googleId);
+      const ids = live.map((f) => f.id);
+      const { data: rows } = ids.length
+        ? await db.from("file_index").select("id,google_file_id").eq("drive_account_id", target.account).in("google_file_id", ids)
+        : { data: [] };
+      const indexed = new Map(((rows ?? []) as { id: string; google_file_id: string }[]).map((r) => [r.google_file_id, r.id]));
+      kids = live.map((f) => ({ id: indexed.get(f.id) ?? `g:${target.account}:${f.id}`, name: f.name, mime: f.mimeType }));
+    } else {
+      kids = await listSharedFolderChildren(target);
+    }
     for (const k of kids) {
       if (k.id.startsWith("folder:") || binned.has(k.id)) continue;
       const kind = siteKind(k.mime, k.name);

@@ -1,4 +1,7 @@
 export const dynamic = "force-dynamic";
+// Never serve a remembered database answer: approvals must show at once.
+export const fetchCache = "force-no-store";
+export const revalidate = 0;
 
 import { z } from "zod";
 import { adminClient, hasAdminClient } from "@/lib/supabase-admin";
@@ -8,6 +11,7 @@ import { getAccounts } from "@/lib/drive-accounts";
 import { canTouch, googleInScope, googlePinOf, isBinned, binnedResponse } from "@/lib/visibility";
 import { parseJson, parseQuery, dbError } from "@/lib/http";
 import { rateLimited } from "@/lib/rate";
+import { underLinkedFolder } from "@/lib/site-folders";
 import {
   CLIENT_SLUGS, PART_IDS, SITE_MAX_BYTES, clientName, partLabel, pingWebsite, siteKind,
 } from "@/lib/site-publish";
@@ -77,7 +81,8 @@ export async function GET(req: Request) {
 }
 
 const Ask = z.object({
-  file_id: z.string().uuid(),
+  /** An index row id, or a live Google id "g:<account>:<googleId>" from a linked folder (indexed here on the spot). */
+  file_id: z.union([z.string().uuid(), z.string().regex(/^g:[0-9a-f-]{36}:[A-Za-z0-9_-]{10,200}$/)]),
   client: z.enum(CLIENT_SLUGS),
   part: z.enum(PART_IDS),
   caption: z.string().trim().max(140).optional(),
@@ -93,6 +98,25 @@ export async function POST(req: Request) {
   const p = await parseJson(req, Ask);
   if (p.error) return p.error;
   const db = adminClient();
+
+  if (p.data.file_id.startsWith("g:")) {
+    // Only files that really sit under a linked folder may be indexed this way.
+    const [, account, googleId] = p.data.file_id.split(":");
+    const found = await underLinkedFolder(account, googleId);
+    if (!found) return Response.json({ error: "This file isn't in a linked folder anymore." }, { status: 404 });
+    const { data: ex } = await db.from("file_index").select("id").eq("drive_account_id", account).eq("google_file_id", googleId).maybeSingle();
+    let rowId = (ex as { id: string } | null)?.id;
+    if (!rowId) {
+      const { data: ins, error: insErr } = await db.from("file_index").insert({
+        name: found.file.name, mime: found.file.mimeType, size: Number(found.file.size ?? 0),
+        google_file_id: googleId, drive_account_id: account, google_parent_id: found.file.parents?.[0] ?? null,
+        backends: ["google"], owner: me.id,
+      }).select("id").single();
+      if (insErr || !ins) return dbError("couldn't index the file")(insErr ?? { message: "no row" });
+      rowId = (ins as { id: string }).id;
+    }
+    p.data.file_id = rowId;
+  }
 
   const { data: f } = await db.from("file_index")
     .select("id,name,mime,size,owner,folder,google_file_id,google_parent_id,drive_account_id,storage_path")

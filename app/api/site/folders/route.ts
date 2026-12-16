@@ -1,4 +1,7 @@
 export const dynamic = "force-dynamic";
+// Never serve a remembered database answer: approvals must show at once.
+export const fetchCache = "force-no-store";
+export const revalidate = 0;
 
 import { z } from "zod";
 import { adminClient, hasAdminClient } from "@/lib/supabase-admin";
