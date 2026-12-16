@@ -58,7 +58,7 @@ export default function PublishDialog({ target, onClose }: { target: PublishTarg
   return (
     <Modal open title="Publish on the website" onClose={onClose} width={460} labelId="site-publish">
       <form onSubmit={submit} className="grid gap-3.5">
-        <p className="text-[12.5px] text-muted -mt-1 truncate">“{target.name}” on eiden-group.com, after a manager approves it.</p>
+        <p className="text-[12.5px] text-muted -mt-1 truncate">“{target.name}” on eiden-group.com, once a manager publishes it.</p>
 
         {existing && existing.length > 0 && (
           <ul className="rounded-lg border border-line bg-soft px-3 py-2 text-[13px] grid gap-1" aria-label="Already on the website">

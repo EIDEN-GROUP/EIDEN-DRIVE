@@ -61,7 +61,7 @@ export default function LinkFolderDialog({ target, onClose }: { target: LinkFold
     <Modal open title="Link folder to the website" onClose={onClose} width={460} labelId="site-link">
       <form onSubmit={submit} className="grid gap-3.5">
         <p className="text-[12.5px] text-muted -mt-1">
-          Every photo and video in “{target.name}” will wait on the Website page. Nothing goes live until a manager approves it.
+          Every photo and video in “{target.name}” will wait on the Website page. Nothing goes live until a manager publishes it.
         </p>
 
         <label className="grid gap-1.5 text-[13px] font-medium">

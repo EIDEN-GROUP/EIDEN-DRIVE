@@ -14,6 +14,7 @@ export interface Pub {
 export interface Candidate {
   file_id: string; name: string; kind: "image" | "video"; client: string; client_name: string;
   part: string; part_label: string; folder_name: string; link_id: string;
+  where?: string[]; size?: number | null; modified?: string | null;
 }
 export interface LinkRow { id: string; name: string | null; client_slug: string; part: string; client_name: string; part_label: string }
 
@@ -21,6 +22,8 @@ export interface LinkRow { id: string; name: string | null; client_slug: string;
 export interface Review {
   key: string; name: string; kind: "image" | "video" | null; client: string; client_name: string;
   part: string; part_label: string; thumb: string | null; source: string; when: string | null;
+  /** Folder path shown in the Location column, size in bytes, Drive's modified date. */
+  location: string; size: number | null; modified: string | null;
   candidate?: Candidate; pub?: Pub;
 }
 
@@ -85,10 +88,12 @@ export function useSiteData() {
       key: `p|${p.id}`, name: p.file_name, kind: p.kind, client: p.client, client_name: p.client_name,
       part: p.part, part_label: p.part_label, thumb: indexThumb(p.file_id),
       source: `Asked by ${p.mine ? "you" : p.requester}`, when: p.created_at, pub: p,
+      location: `Asked by ${p.mine ? "you" : p.requester}`, size: null, modified: p.created_at,
     })),
     ...(candidates ?? []).map((c) => ({
       key: `c|${c.file_id}|${c.client}|${c.part}`, name: c.name, kind: c.kind, client: c.client, client_name: c.client_name,
       part: c.part, part_label: c.part_label, thumb: indexThumb(c.file_id), source: `In “${c.folder_name}”`, when: null, candidate: c,
+      location: [c.folder_name, ...(c.where ?? [])].join(" › "), size: c.size ?? null, modified: c.modified ?? null,
     })),
   ];
 
@@ -114,18 +119,29 @@ export function useSiteData() {
     setBusy(r.key);
     const ok = await decide(r, approve);
     setBusy(null);
-    if (ok) toast({ text: approve ? `Live on ${r.client_name} · ${r.part_label}.` : "Declined. It won't be offered again.", tone: "ok" });
+    if (ok) toast({ text: approve ? `Published on ${r.client_name} · ${r.part_label}.` : "Declined. It won't be offered again.", tone: "ok" });
     void load();
   }
 
-  async function all(list: Review[]) {
-    setBusy("all");
-    let done = 0;
-    for (const r of list) if (await decide(r, true)) done++;
+  /** Publish (or decline) a selection, a few at a time. Returns the keys that went through. */
+  async function many(list: Review[], approve = true): Promise<string[]> {
+    setBusy(approve ? "all" : "decline");
+    const ok: string[] = [];
+    for (let i = 0; i < list.length; i += 4) {
+      const chunk = list.slice(i, i + 4);
+      const res = await Promise.all(chunk.map((r) => decide(r, approve)));
+      chunk.forEach((r, j) => { if (res[j]) ok.push(r.key); });
+    }
     setBusy(null);
-    toast({ text: `${done} of ${list.length} file${list.length > 1 ? "s" : ""} now live.`, tone: done === list.length ? "ok" : "err" });
+    const n = list.length;
+    toast({
+      text: approve ? `${ok.length} of ${n} file${n > 1 ? "s" : ""} published.` : `${ok.length} of ${n} declined.`,
+      tone: ok.length === n ? "ok" : "err",
+    });
     void load();
+    return ok;
   }
+  const all = (list: Review[]) => many(list, true);
 
   async function takeDown(p: Pub) {
     setBusy(p.id);
@@ -145,7 +161,7 @@ export function useSiteData() {
     void load();
   }
 
-  return { rows, manager, error, candidates, links, busy, queue, loadingFolders: rows !== null && candidates === null, one, all, takeDown, unlink };
+  return { rows, manager, error, candidates, links, busy, queue, loadingFolders: rows !== null && candidates === null, one, all, many, takeDown, unlink };
 }
 
 /** Overview · Photos · Videos · Design, with what waits in each. */

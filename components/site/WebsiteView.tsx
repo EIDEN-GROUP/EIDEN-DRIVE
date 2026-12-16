@@ -153,7 +153,7 @@ export default function WebsiteView() {
             <ol className="mt-2.5 grid gap-2 text-[13px] text-ink/85">
               <li><span className="tabular-nums text-brand font-medium mr-1.5">1</span>Right-click a client folder in Drive → Link to website…</li>
               <li><span className="tabular-nums text-brand font-medium mr-1.5">2</span>Drop photos or videos in it (JPG, PNG, WebP, MP4, MOV, under 300 MB).</li>
-              <li><span className="tabular-nums text-brand font-medium mr-1.5">3</span>Approve them under Photos, Videos or Design. The page updates within seconds.</li>
+              <li><span className="tabular-nums text-brand font-medium mr-1.5">3</span>Publish them from Photos, Videos or Design. The page updates within seconds.</li>
             </ol>
           </section>
         </aside>
