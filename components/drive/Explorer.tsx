@@ -2607,10 +2607,12 @@ export default function Explorer() {
               // A client's folder feeds one box of its website page; each file
               // still waits for a manager's approval (server: managers only).
               { label: "Link to website…", icon: <Globe size={14} />,
+                // Drive-tree folders carry their index row as indexId (like Rename);
+                // indexed Google folder rows carry it as file.
                 on: r.folder ? () => setLinkTarget({ name: r.name, folder_id: r.folder!.id, parentName: title })
-                  : (r.googleFolder && (r.indexId || r.file)) ? () => setLinkTarget({ name: r.name, google_row_id: (r.indexId ?? r.file!.id), parentName: title })
+                  : (r.indexId || (r.googleFolder && r.file)) ? () => setLinkTarget({ name: r.name, google_row_id: (r.indexId ?? r.file!.id), parentName: driveView?.path.at(-1)?.name ?? title })
                   : undefined,
-                disabled: !r.folder && !(r.googleFolder && (r.indexId || r.file)),
+                disabled: !r.folder && !r.indexId && !(r.googleFolder && r.file),
                 why: "Sync the drive first — this folder isn't indexed yet",
                 show: r.kind === "folder" && nav.kind !== "bin" },
               { label: "Delete", icon: <Trash2 size={14} />, danger: true,
