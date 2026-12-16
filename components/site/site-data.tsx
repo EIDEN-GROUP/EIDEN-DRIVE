@@ -152,7 +152,7 @@ export function useSiteData() {
 export function SiteTabs({ active, queue }: { active: string; queue: Review[] | null }) {
   const tabs = [{ slug: "", label: "Overview", part: null as string | null }, ...SECTIONS.map((s) => ({ slug: s.slug, label: s.label, part: s.part as string }))];
   return (
-    <nav aria-label="Website sections" className="flex gap-1 overflow-x-auto border-b border-line mb-5 sm:mb-6 -mt-1">
+    <nav aria-label="Website sections" className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-b border-line mb-5 sm:mb-6 -mt-1">
       {tabs.map((t) => {
         const on = active === t.slug;
         const n = t.part && queue ? queue.filter((q) => q.part === t.part).length : 0;
