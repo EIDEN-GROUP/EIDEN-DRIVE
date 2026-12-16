@@ -30,6 +30,7 @@ interface Review {
 }
 
 const SITE = "https://www.eiden-group.com";
+const PAGE = 9; // cards shown before "Show the other …"
 const btn = "inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-lg text-[13.5px] font-medium transition-colors disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand";
 const ghost = `${btn} border border-line bg-surface hover:bg-tint`;
 
@@ -75,6 +76,7 @@ export default function WebsiteView() {
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [links, setLinks] = useState<LinkRow[]>([]);
   const [filter, setFilter] = useState<string>("all");
+  const [more, setMore] = useState(false);
 
   const load = useCallback(async () => {
     // Both at once: the folder list reads Google live and can take a few seconds.
@@ -210,7 +212,7 @@ export default function WebsiteView() {
               </p>
             </div>
             {manager && shown.length > 1 && (
-              <button disabled={!!busy} onClick={() => all(shown)} className={`${btn} bg-brand text-white hover:bg-brand-deep`}>
+              <button disabled={!!busy} onClick={() => { if (window.confirm(`Put ${shown.length} files on the website now?`)) void all(shown); }} className={ghost}>
                 {busy === "all" ? <Ring className="size-4" /> : <Check size={15} aria-hidden="true" />}
                 Approve {filter === "all" ? "all" : "these"} {shown.length}
               </button>
@@ -223,7 +225,7 @@ export default function WebsiteView() {
                 const n = c.slug === "all" ? queue.length : queue.filter((q) => q.client === c.slug).length;
                 const on = filter === c.slug;
                 return (
-                  <button key={c.slug} role="tab" aria-selected={on} onClick={() => setFilter(c.slug)}
+                  <button key={c.slug} role="tab" aria-selected={on} onClick={() => { setFilter(c.slug); setMore(false); }}
                     className={`shrink-0 min-h-[34px] px-3 rounded-lg text-[13px] border transition-colors ${on ? "border-brand bg-tint text-brand font-medium" : "border-line hover:bg-soft"}`}>
                     {c.name} <span className="tabular-nums text-muted">{n}</span>
                   </button>
@@ -235,7 +237,7 @@ export default function WebsiteView() {
           <div className="p-4 sm:p-5">
             {loadingFolders ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3" aria-label="Reading the linked folders" role="status">
-                {[0, 1, 2].map((i) => <div key={i} className="aspect-[4/3] rounded-xl bg-soft animate-pulse motion-reduce:animate-none" />)}
+                {[0, 1, 2].map((i) => <div key={i} className="aspect-video rounded-xl bg-soft animate-pulse motion-reduce:animate-none" />)}
                 <p className="col-span-full text-[12.5px] text-muted">Reading the linked folders in Google Drive…</p>
               </div>
             ) : (manager ? shown : mineWaiting.map((p) => queue.find((q) => q.pub?.id === p.id)!).filter(Boolean)).length === 0 ? (
@@ -250,13 +252,14 @@ export default function WebsiteView() {
                 </p>
               </div>
             ) : (
-              <ul className="grid grid-cols-1 min-[480px]:grid-cols-2 xl:grid-cols-3 gap-3" aria-label="Files to review">
-                {(manager ? shown : queue.filter((q) => q.pub?.mine)).map((r) => (
+              <>
+              <ul className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-3" aria-label="Files to review">
+                {(manager ? shown : queue.filter((q) => q.pub?.mine)).slice(0, more ? undefined : PAGE).map((r) => (
                   <li key={r.key} className="group rounded-xl border border-line bg-surface overflow-hidden flex flex-col">
-                    <Thumb src={r.thumb} kind={r.kind} className="aspect-[4/3] border-b border-line" />
-                    <div className="p-3 flex-1 flex flex-col gap-2">
+                    <Thumb src={r.thumb} kind={r.kind} className="aspect-video border-b border-line" />
+                    <div className="p-2.5 sm:p-3 flex-1 flex flex-col gap-2">
                       <div className="min-w-0">
-                        <p className="text-[14px] font-medium truncate" title={r.name}>{r.name}</p>
+                        <p className="text-[13.5px] font-medium truncate" title={r.name}>{r.name}</p>
                         <p className="text-[12.5px] text-muted truncate">
                           <span className="text-ink">{r.client_name}</span> · {r.part_label}
                         </p>
@@ -266,7 +269,7 @@ export default function WebsiteView() {
                         {manager ? (
                           <>
                             <button disabled={!!busy} onClick={() => one(r, true)} className={`${btn} flex-1 bg-brand text-white hover:bg-brand-deep`}>
-                              {busy === r.key ? <Ring className="size-4" /> : <Check size={15} aria-hidden="true" />} Approve
+                              {busy === r.key ? <Ring className="size-4" /> : <Check size={15} aria-hidden="true" />} <span className="max-[380px]:sr-only">Approve</span>
                             </button>
                             <button disabled={!!busy} onClick={() => one(r, false)} aria-label={`Decline ${r.name}`} title="Decline" className={`${ghost} px-3`}>
                               <X size={15} aria-hidden="true" />
@@ -282,6 +285,12 @@ export default function WebsiteView() {
                   </li>
                 ))}
               </ul>
+              {!more && (manager ? shown.length : 0) > PAGE && (
+                <button onClick={() => setMore(true)} className={`${ghost} w-full mt-3`}>
+                  Show the other {shown.length - PAGE}
+                </button>
+              )}
+              </>
             )}
           </div>
         </section>
