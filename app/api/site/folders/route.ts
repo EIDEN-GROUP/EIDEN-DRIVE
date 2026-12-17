@@ -52,7 +52,14 @@ export async function POST(req: Request) {
     folder_id: p.data.folder_id ?? null, google_row_id: p.data.google_row_id ?? null, created_by: me.id,
   });
   if (missing(error)) return SETUP();
-  if (error) return dbError("couldn't link the folder", "This folder is already linked to that box.")(error);
+  if (error && (error.code === "23505" || /duplicate key/i.test(error.message))) {
+    return Response.json({ error: "This folder is already linked to that box." }, { status: 409 });
+  }
+  if (error) {
+    // Managers only reach this: give them the database's reason, not a shrug.
+    console.error("[site link]", error.code, error.message);
+    return Response.json({ error: `Couldn't link the folder: ${error.message} (${error.code ?? "db"})` }, { status: 500 });
+  }
   await logAudit({ actor: me.id, actor_name: me.username, action: "share", file_id: p.data.google_row_id ?? null, req,
     detail: { site_link: `${p.data.client}/${p.data.part}`, folder: target.name } });
   return Response.json({ ok: true, text: `“${target.name}” now feeds ${clientName(p.data.client)} · ${partLabel(p.data.part)}.` }, { status: 201 });
