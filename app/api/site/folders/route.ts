@@ -16,7 +16,7 @@ import { folderCandidates, resolveLinkTarget } from "@/lib/site-folders";
 // that client's page. Its photos/videos then wait on the Website page for approval.
 
 const SETUP = () => Response.json({ error: "Website publishing needs migration 0027 — ask an admin to run it.", code: "setup" }, { status: 503 });
-const missing = (e: { message: string } | null) => !!e && /site_folder_links|does not exist|schema cache/i.test(e.message);
+const missing = (e: { message: string; code?: string } | null) => !!e && (e.code === "42P01" || e.code === "PGRST205" || /relation "?[\w.]*site_folder_links"? does not exist|could not find the table/i.test(e.message));
 
 export async function GET() {
   const me = await getProfile();

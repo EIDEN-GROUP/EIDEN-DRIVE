@@ -152,7 +152,10 @@ export async function folderCandidates(): Promise<{ links: (FolderLink & { name:
     for (const k of kids) {
       if (k.id.startsWith("folder:") || binned.has(k.id)) continue;
       const kind = siteKind(k.mime, k.name);
-      if (!kind || decided.has(`${k.id}|${link.client_slug}|${link.part}`)) continue;
+      // Seen once per box, even when two linked folders overlap.
+      const key = `${k.id}|${link.client_slug}|${link.part}`;
+      if (!kind || decided.has(key)) continue;
+      decided.add(key);
       out.push({
         file_id: k.id, name: k.name, kind, client: link.client_slug, client_name: clientName(link.client_slug),
         part: link.part, part_label: partLabel(link.part), folder_name: target.name, link_id: link.id,

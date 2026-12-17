@@ -32,8 +32,11 @@ function notConfigured() {
 }
 
 // Missing table = migration 0027 not applied yet: say so plainly.
-function tableMissing(e: { message: string } | null): boolean {
-  return !!e && /site_publications|does not exist|schema cache/i.test(e.message);
+// Only a real "no such table": any other error that merely names the table
+// (a duplicate, a foreign key) must surface as itself.
+function tableMissing(e: { message: string; code?: string } | null): boolean {
+  if (!e) return false;
+  return e.code === "42P01" || e.code === "PGRST205" || /relation "?[\w.]*site_publications"? does not exist|could not find the table/i.test(e.message);
 }
 const SETUP = Response.json({ error: "Website publishing needs migration 0027 — ask an admin to run it.", code: "setup" }, { status: 503 });
 
@@ -146,7 +149,14 @@ export async function POST(req: Request) {
     decided_by: manager ? me.id : null, decided_at: manager ? now : null,
   }).select(COLS).single();
   if (tableMissing(error)) return SETUP;
-  if (error) return dbError("couldn't save the request", "This file is already on that page, or waiting for approval there.")(error);
+  // Already live or waiting in that box (e.g. the same file in two linked folders): nothing to do.
+  if (error && (error.code === "23505" || /duplicate key/i.test(error.message))) {
+    return Response.json({ ok: true, status: "approved", already: true }, { status: 200 });
+  }
+  if (error) {
+    console.error("[site publish]", error.code, error.message);
+    return Response.json({ error: `Couldn't publish “${file.name}” (${error.code ?? "db"}). Try again; if it repeats, tell an admin.` }, { status: 500 });
+  }
 
   await logAudit({ actor: me.id, actor_name: me.username, action: "share", file_id: file.id, req,
     detail: { site: p.data.client, part: p.data.part, status: (row as Pub).status } });
